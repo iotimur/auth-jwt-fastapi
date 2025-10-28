@@ -5,9 +5,9 @@ from datetime import timedelta
 from sqlalchemy.future import select
 
 from app.database import get_db
-from app.models import User, Token, UserCreate
+from app.models import User, Token, UserCreate, RefreshTokenRequest
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.security import create_access_token, verify_token
+from app.security import create_access_token, verify_token, create_tokens
 from app.config import settings
 
 app = FastAPI(title=settings.app_title, debug=settings.app_debug)
@@ -31,12 +31,14 @@ async def authenticate_user(username: str, password: str, db):
 
 @app.post("/token", response_model=Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)):
+    """Аутентификация пользователя и получение пары токенов (access + refresh)"""
     user = await authenticate_user(form_data.username, form_data.password, db)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-    access_token = create_access_token(data={"sub": user.username}, expires_delta=timedelta(minutes=settings.access_token_expire_minutes))
-    return {"access_token": access_token, "token_type": "bearer"}
+    # Создаем пару токенов: access и refresh
+    tokens = create_tokens(data={"sub": user.username})
+    return tokens
 
 
 @app.get("/verify")
@@ -68,3 +70,35 @@ async def register_user(user_data: UserCreate, db: AsyncSession = Depends(get_db
     await db.commit()
 
     return {"message": "User created successfully", "username": user_data.username}
+
+
+@app.post("/refresh", response_model=Token)
+async def refresh_access_token(request: RefreshTokenRequest, db: AsyncSession = Depends(get_db)):
+    """Обновление access токена с помощью refresh токена"""
+    # Проверяем refresh токен
+    payload = verify_token(request.refresh_token, token_type="refresh")
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired refresh token"
+        )
+    
+    username = payload.get("sub")
+    if not username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token payload"
+        )
+    
+    # Проверяем, что пользователь существует
+    result = await db.execute(select(User).where(User.username == username))
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found"
+        )
+    
+    # Генерируем новую пару токенов
+    tokens = create_tokens(data={"sub": user.username})
+    return tokens
