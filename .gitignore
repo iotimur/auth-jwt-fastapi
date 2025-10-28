@@ -1,0 +1,25 @@
+# Исключаем директории IDE
+.idea/
+.vscode/
+
+# Виртуальное окружение Python
+.venv/
+venv/
+env/
+
+# Кэш Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+
+
+# Базы данных и миграции
+*.sqlite3
+*.db
+
+# Файлы сборки и дистрибуции
+build/
+dist/
+*.egg-info/
